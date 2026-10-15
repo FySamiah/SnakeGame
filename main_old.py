@@ -1,5 +1,8 @@
+import json
+import math
 import random
 from collections import deque
+from pathlib import Path
 
 import pygame
 
@@ -39,10 +42,24 @@ BOARD_RADIUS = 12    # arrondi des coins du plateau
 SEGMENT_PADDING = 2  # espace entre un segment et le bord de sa case
 SEGMENT_RADIUS = 8   # arrondi des segments
 FOOD_PADDING = 5     # la nourriture est un peu plus petite qu'un segment
+FOOD_PULSE = 1.5     # amplitude de la pulsation, en pixels
 
 # --- Serpent ---
 SNAKE_START_LENGTH = 3
-MOVE_INTERVAL = 150  # millisecondes entre deux pas du serpent
+
+# --- Difficultés ---
+# interval : délai de départ entre deux pas (ms)
+# speedup : millisecondes retirées à chaque pomme
+# min_interval : délai minimal, pour que le jeu reste jouable
+DIFFICULTIES = [
+    {"key": "easy", "label": "Facile", "interval": 180, "speedup": 2, "min_interval": 110},
+    {"key": "normal", "label": "Normal", "interval": 150, "speedup": 3, "min_interval": 70},
+    {"key": "hard", "label": "Difficile", "interval": 110, "speedup": 4, "min_interval": 45},
+]
+DEFAULT_DIFFICULTY = 1  # index dans la liste : Normal
+
+# --- Sauvegarde ---
+HIGHSCORE_FILE = Path(__file__).resolve().parent / "data" / "highscore.json"
 
 # --- États du jeu ---
 STATE_MENU = "menu"
@@ -72,6 +89,8 @@ KEY_TO_DIRECTION = {
     pygame.K_d: RIGHT,
 }
 
+
+# ---------------------------------------------------------------- Logique
 
 def is_wall(cell):
     """Vrai si la case est en dehors du plateau."""
@@ -157,6 +176,38 @@ def new_game():
     return snake, food
 
 
+# ------------------------------------------------------------- Sauvegarde
+
+def load_highscores():
+    """Lit les records dans le fichier JSON. Renvoie toujours un dictionnaire
+    complet : un fichier absent ou invalide donne simplement des records à 0."""
+    scores = {difficulty["key"]: 0 for difficulty in DIFFICULTIES}
+    try:
+        with open(HIGHSCORE_FILE, "r", encoding="utf-8") as file:
+            data = json.load(file)
+    except (OSError, ValueError):  # fichier absent, illisible ou JSON invalide
+        return scores
+
+    if isinstance(data, dict):
+        for key in scores:
+            value = data.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                scores[key] = value
+    return scores
+
+
+def save_highscores(scores):
+    """Écrit les records dans le fichier JSON, de façon sûre."""
+    try:
+        HIGHSCORE_FILE.parent.mkdir(exist_ok=True)
+        temp_file = HIGHSCORE_FILE.with_suffix(".tmp")
+        with open(temp_file, "w", encoding="utf-8") as file:
+            json.dump(scores, file, indent=2)
+        temp_file.replace(HIGHSCORE_FILE)  # remplace l'ancien fichier d'un coup
+    except OSError as error:
+        print(f"Impossible de sauvegarder le record : {error}")
+
+
 # ---------------------------------------------------------------- Dessin
 
 def draw_centered(screen, font, text, color, y):
@@ -203,23 +254,27 @@ def draw_snake(screen, snake):
 
 
 def draw_food(screen, food):
-    """Dessine la nourriture sous forme d'un disque corail."""
+    """Dessine la nourriture : un disque corail qui pulse doucement."""
     col, row = food
     center = (
         BOARD_X + col * CELL_SIZE + CELL_SIZE // 2,
         BOARD_Y + row * CELL_SIZE + CELL_SIZE // 2,
     )
-    pygame.draw.circle(screen, COLOR_FOOD, center, CELL_SIZE // 2 - FOOD_PADDING)
+    pulse = math.sin(pygame.time.get_ticks() / 300) * FOOD_PULSE
+    radius = round(CELL_SIZE // 2 - FOOD_PADDING + pulse)
+    pygame.draw.circle(screen, COLOR_FOOD, center, radius)
 
 
-def draw_header(screen, score, best, fonts):
-    """Score à gauche, record à droite, au-dessus du plateau."""
+def draw_header(screen, score, best, difficulty_label, fonts):
+    """Score à gauche, difficulté au centre, record à droite."""
     right_edge = BOARD_X + BOARD_WIDTH
 
     label = fonts["small"].render("SCORE", True, COLOR_TEXT_SECONDARY)
     screen.blit(label, (BOARD_X, 28))
     value = fonts["big"].render(str(score), True, COLOR_TEXT)
     screen.blit(value, (BOARD_X, 46))
+
+    draw_centered(screen, fonts["small"], difficulty_label.upper(), COLOR_TEXT_SECONDARY, 28)
 
     label = fonts["small"].render("RECORD", True, COLOR_TEXT_SECONDARY)
     screen.blit(label, (right_edge - label.get_width(), 28))
@@ -234,14 +289,20 @@ def draw_footer(screen, fonts):
     draw_centered(screen, fonts["small"], text, COLOR_TEXT_SECONDARY, y)
 
 
-def draw_menu(screen, best, fonts):
-    """Écran d'accueil."""
-    draw_centered(screen, fonts["title"], "SNAKE MINIMAL", COLOR_TEXT, 230)
-    draw_centered(screen, fonts["medium"], "Entrée : jouer", COLOR_SNAKE_HEAD, 360)
-    draw_centered(screen, fonts["small"], "Flèches, ZQSD ou WASD pour diriger",
-                  COLOR_TEXT_SECONDARY, 420)
+def draw_menu(screen, difficulty, best, fonts):
+    """Écran d'accueil, avec le choix de la difficulté."""
+    draw_centered(screen, fonts["title"], "SNAKE MINIMAL", COLOR_TEXT, 200)
+
+    draw_centered(screen, fonts["small"], "DIFFICULTÉ", COLOR_TEXT_SECONDARY, 330)
+    draw_centered(screen, fonts["medium"], f"<   {difficulty['label']}   >", COLOR_TEXT, 355)
     if best > 0:
-        draw_centered(screen, fonts["small"], f"Record : {best}", COLOR_TEXT_SECONDARY, 460)
+        draw_centered(screen, fonts["small"], f"Record : {best}", COLOR_TEXT_SECONDARY, 405)
+    draw_centered(screen, fonts["small"], "Gauche / Droite : changer",
+                  COLOR_TEXT_SECONDARY, 435)
+
+    draw_centered(screen, fonts["medium"], "Entrée : jouer", COLOR_SNAKE_HEAD, 500)
+    draw_centered(screen, fonts["small"], "Flèches, ZQSD ou WASD pour diriger",
+                  COLOR_TEXT_SECONDARY, 560)
     draw_centered(screen, fonts["small"], "Échap : quitter",
                   COLOR_TEXT_SECONDARY, WINDOW_HEIGHT - 60)
 
@@ -273,17 +334,21 @@ def main():
     }
     overlay = make_overlay()
 
+    highscores = load_highscores()
+    difficulty_index = DEFAULT_DIFFICULTY            # choix affiché dans le menu
+    difficulty = DIFFICULTIES[difficulty_index]      # difficulté de la partie en cours
+
     snake, food = new_game()
     score = 0
-    best = 0                  # record de la session (sauvegarde : étape 8)
     state = STATE_MENU
-    move_timer = 0            # temps accumulé depuis le dernier pas, en ms
+    move_interval = difficulty["interval"]  # délai actuel entre deux pas, en ms
+    move_timer = 0                          # temps accumulé depuis le dernier pas
 
     running = True
     while running:
         # Temps écoulé depuis le tour précédent (plafonné pour éviter
         # un grand saut si la fenêtre est gelée un instant)
-        dt = min(clock.tick(FPS), MOVE_INTERVAL)
+        dt = min(clock.tick(FPS), move_interval)
 
         # 1. Événements : l'effet d'une touche dépend de l'état
         for event in pygame.event.get():
@@ -296,20 +361,29 @@ def main():
                     else:
                         state = STATE_MENU
                 elif event.key == pygame.K_RETURN and state in START_STATES:
+                    difficulty = DIFFICULTIES[difficulty_index]
+                    move_interval = difficulty["interval"]
                     snake, food = new_game()
                     score = 0
                     move_timer = 0
                     state = STATE_PLAYING
                 elif event.key == pygame.K_p and state in (STATE_PLAYING, STATE_PAUSED):
                     state = STATE_PAUSED if state == STATE_PLAYING else STATE_PLAYING
+                elif event.key in KEY_TO_DIRECTION and state == STATE_MENU:
+                    # Dans le menu, gauche et droite changent la difficulté
+                    direction = KEY_TO_DIRECTION[event.key]
+                    if direction == LEFT:
+                        difficulty_index = (difficulty_index - 1) % len(DIFFICULTIES)
+                    elif direction == RIGHT:
+                        difficulty_index = (difficulty_index + 1) % len(DIFFICULTIES)
                 elif event.key in KEY_TO_DIRECTION and state == STATE_PLAYING:
                     snake.turn(KEY_TO_DIRECTION[event.key])
 
         # 2. Mise à jour : seulement pendant une partie en cours
         if state == STATE_PLAYING:
             move_timer += dt
-            while move_timer >= MOVE_INTERVAL:
-                move_timer -= MOVE_INTERVAL
+            while move_timer >= move_interval:
+                move_timer -= move_interval
 
                 new_head = snake.next_head()
                 grow = new_head == food  # va-t-il manger ?
@@ -323,7 +397,16 @@ def main():
 
                 if grow:
                     score += 1
-                    best = max(best, score)
+                    # Le serpent accélère, sans descendre sous le plancher
+                    move_interval = max(
+                        difficulty["min_interval"],
+                        move_interval - difficulty["speedup"],
+                    )
+                    # Nouveau record : on le mémorise et on le sauvegarde
+                    if score > highscores[difficulty["key"]]:
+                        highscores[difficulty["key"]] = score
+                        save_highscores(highscores)
+
                     food = spawn_food(set(snake.body))
                     if food is None:  # plus aucune case libre : victoire
                         state = STATE_WON
@@ -333,9 +416,11 @@ def main():
         screen.fill(COLOR_BACKGROUND)
 
         if state == STATE_MENU:
-            draw_menu(screen, best, fonts)
+            menu_difficulty = DIFFICULTIES[difficulty_index]
+            draw_menu(screen, menu_difficulty, highscores[menu_difficulty["key"]], fonts)
         else:
-            draw_header(screen, score, best, fonts)
+            best = highscores[difficulty["key"]]
+            draw_header(screen, score, best, difficulty["label"], fonts)
             draw_board(screen)
             if food is not None:
                 draw_food(screen, food)
