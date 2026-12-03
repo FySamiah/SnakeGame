@@ -1,5 +1,7 @@
 """Constantes du jeu : dimensions, couleurs, vitesses, difficultés, chemins."""
 
+import os
+import sys
 from pathlib import Path
 
 # --- Dimensions de la grille ---
@@ -63,4 +65,12 @@ DEFAULT_DIFFICULTY = 1  # index dans la liste : Normal
 # --- Sauvegarde ---
 # settings.py est dans src/, donc la racine du projet est deux niveaux plus haut
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-HIGHSCORE_FILE = PROJECT_ROOT / "data" / "highscore.json"
+
+if getattr(sys, "frozen", False):
+    # Version .exe : dossier de données de l'utilisateur
+    DATA_DIR = Path(os.environ.get("APPDATA", Path.home())) / "SnakeMinimal"
+else:
+    # Version développement : dossier data/ du projet
+    DATA_DIR = PROJECT_ROOT / "data"
+
+HIGHSCORE_FILE = DATA_DIR / "highscore.json"
