@@ -26,7 +26,7 @@ def load_highscores(path=HIGHSCORE_FILE):
 def save_highscores(scores, path=HIGHSCORE_FILE):
     """Écrit les records de façon sûre : fichier temporaire, puis renommage."""
     try:
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         temp_file = path.with_suffix(".tmp")
         with open(temp_file, "w", encoding="utf-8") as file:
             json.dump(scores, file, indent=2)
